@@ -19,10 +19,15 @@ module TestSieve
         return 0
       end
       action = args.shift
-      raise OptionParser::InvalidArgument, "expected select, check, or run" unless %w[select check run].include?(action)
-      raise OptionParser::InvalidArgument, args.join(" ") unless args.empty?
-      validate_options!(action, options)
+      raise OptionParser::InvalidArgument, "expected select, check, run, or merge-coverage" unless %w[select check run merge-coverage].include?(action)
+      validate_options!(action, options, args)
       root = File.realpath(options[:root])
+      if action == "merge-coverage"
+        input_paths = args.map { |path| File.expand_path(path, root) }
+        output_path = File.expand_path(options[:output], root)
+        CoverageIndex.merge(input_paths, commit: options[:commit]).write(output_path)
+        return 0
+      end
       policy = load_policy(options, root)
       if action == "check"
         manifest_path = File.expand_path(options.fetch(:manifest, policy.manifest_path), root)
@@ -48,7 +53,7 @@ module TestSieve
       run_options[:command] = @command if @command
       Rails.run(**run_options)
     rescue OptionParser::ParseError, Selector::Unavailable, OwnershipValidator::Invalid,
-        ArgumentError, SystemCallError, SyntaxError => error
+        CoverageIndex::Invalid, ArgumentError, SystemCallError, SyntaxError => error
       @err.puts "test-sieve: #{error.message}"
       1
     end
@@ -57,7 +62,7 @@ module TestSieve
 
     def option_parser(options)
       OptionParser.new do |parser|
-        parser.banner = "Usage: test-sieve select|check|run [options]\nSelect/run require --base REF. Config files execute trusted Ruby and must return TestSieve::Policy.\nNo config file is loaded automatically."
+        parser.banner = "Usage: test-sieve select|check|run|merge-coverage [options]\nSelect/run require --base REF. Config files execute trusted Ruby and must return TestSieve::Policy.\nNo config file is loaded automatically."
         parser.on("--base REF") { |value| options[:base] = value }
         parser.on("--head REF") { |value| options[:head] = value }
         parser.on("--comparison MODE", %w[pr push]) { |value| options[:comparison] = value }
@@ -66,18 +71,33 @@ module TestSieve
         parser.on("--manifest FILE") { |value| options[:manifest] = value }
         parser.on("--json", "check only; print the complete validated inventory") { options[:json] = true }
         parser.on("--suite SUITE", %w[unit system all], "run only") { |value| options[:suite] = value; options[:suite_given] = true }
-        parser.on("--output FILE", "select only; relative to root") { |value| options[:output] = value }
+        parser.on("--commit SHA", "merge-coverage only") { |value| options[:commit] = value }
+        parser.on("--output FILE", "select and merge-coverage only; relative to root") { |value| options[:output] = value }
         parser.on("-h", "--help") { options[:help] = true }
       end
     end
 
-    def validate_options!(action, options)
-      raise OptionParser::MissingArgument, "--base" if action != "check" && !options[:base]
+    def validate_options!(action, options, args)
+      if action == "merge-coverage"
+        raise OptionParser::MissingArgument, "--commit" unless options[:commit]
+        raise OptionParser::MissingArgument, "--output" unless options[:output]
+        raise OptionParser::InvalidArgument, "--output must not be blank" if options[:output].strip.empty?
+        raise OptionParser::MissingArgument, "INPUT..." if args.empty?
+        raise OptionParser::InvalidArgument, "--base is not supported for merge-coverage" if options[:base]
+        raise OptionParser::InvalidArgument, "--config is not supported for merge-coverage" if options[:config]
+        raise OptionParser::InvalidArgument, "--manifest is not supported for merge-coverage" if options[:manifest]
+      else
+        raise OptionParser::InvalidArgument, args.join(" ") unless args.empty?
+        raise OptionParser::InvalidArgument, "--commit is for merge-coverage only" if options[:commit]
+      end
+      raise OptionParser::MissingArgument, "--base" if %w[select run].include?(action) && !options[:base]
       raise OptionParser::InvalidArgument, "--suite is for run only" if action != "run" && options[:suite_given]
-      raise OptionParser::InvalidArgument, "--output is for select only" if action != "select" && options[:output]
+      unless %w[select merge-coverage].include?(action) || !options[:output]
+        raise OptionParser::InvalidArgument, "--output is for select or merge-coverage only"
+      end
       raise OptionParser::InvalidArgument, "--json is for check only" if action != "check" && options[:json]
       raise ArgumentError, "--config cannot replace the supplied policy" if @policy && options[:config]
-      if action != "check" && options[:manifest] && (@policy || options[:config])
+      if %w[select run].include?(action) && options[:manifest] && (@policy || options[:config])
         raise ArgumentError, "--manifest cannot replace a configured policy; change manifest_path in the policy instead"
       end
     end
