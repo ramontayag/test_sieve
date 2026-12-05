@@ -436,10 +436,11 @@ omitted, and unowned files, attributes every result to a repository source file,
 and reports the results the comparison cannot explain. The report is evidence
 only. It does not approve selective execution.
 
-## Record and merge Ruby coverage
+## Select tests from Ruby coverage
 
-You can record per-test-file Ruby line coverage from full test runs and merge
-the worker files into one canonical source-to-test index.
+You can record per-test-file Ruby line coverage from full test runs, merge
+the worker files into one canonical source-to-test index, and pass that index
+to `select` or `run`.
 
 ### 1. Record file-level coverage
 
@@ -492,6 +493,24 @@ bundle exec test-sieve merge-coverage \
   --output coverage-index.json \
   tmp/coverage/*.json
 ```
+
+### 3. Select and run with the coverage index
+
+Pass `--coverage-index` to `select` or `run`:
+
+```sh
+bundle exec test-sieve select --base "$base" --coverage-index coverage-index.json
+bundle exec test-sieve run --base "$base" --coverage-index coverage-index.json
+```
+
+`test_ownership.yml` (with `broad_changes` and any manual owner overrides) is
+still required at both revisions alongside `--coverage-index`. Added or edited
+test files run directly. Changed non-test files run the union of tests in the
+coverage index and manual owners in `test_ownership.yml`, filtered to test files
+present at `head`. Broad-change rules, ownership rule changes, missing or
+invalid `test_ownership.yml`, unsafe paths, empty diffs, empty selections,
+unknown non-test paths, and missing or invalid coverage indexes fall back to
+`mode: "full"`.
 
 ## Contributing
 

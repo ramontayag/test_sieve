@@ -43,7 +43,8 @@ module TestSieve
         return 0
       end
       verify_refs!(root, options)
-      selection = Selector.new(root:, policy:, **options.slice(:base, :head, :comparison)).call
+      coverage_index = options[:coverage_index] ? File.expand_path(options[:coverage_index], root) : nil
+      selection = Selector.new(root:, policy:, coverage_index:, **options.slice(:base, :head, :comparison)).call
       return output_selection(selection, options, root) if action == "select"
 
       verify_checkout!(root, selection)
@@ -71,6 +72,7 @@ module TestSieve
         parser.on("--manifest FILE") { |value| options[:manifest] = value }
         parser.on("--json", "check only; print the complete validated inventory") { options[:json] = true }
         parser.on("--suite SUITE", %w[unit system all], "run only") { |value| options[:suite] = value; options[:suite_given] = true }
+        parser.on("--coverage-index FILE", "select and run only; relative to root") { |value| options[:coverage_index] = value }
         parser.on("--commit SHA", "merge-coverage only") { |value| options[:commit] = value }
         parser.on("--output FILE", "select and merge-coverage only; relative to root") { |value| options[:output] = value }
         parser.on("-h", "--help") { options[:help] = true }
@@ -94,6 +96,10 @@ module TestSieve
       raise OptionParser::InvalidArgument, "--suite is for run only" if action != "run" && options[:suite_given]
       unless %w[select merge-coverage].include?(action) || !options[:output]
         raise OptionParser::InvalidArgument, "--output is for select or merge-coverage only"
+      end
+      if options.key?(:coverage_index)
+        raise OptionParser::InvalidArgument, "--coverage-index is for select or run only" unless %w[select run].include?(action)
+        raise OptionParser::InvalidArgument, "--coverage-index must not be blank" if options[:coverage_index].strip.empty?
       end
       raise OptionParser::InvalidArgument, "--json is for check only" if action != "check" && options[:json]
       raise ArgumentError, "--config cannot replace the supplied policy" if @policy && options[:config]

@@ -205,6 +205,7 @@ class CLITest < Minitest::Test
     assert_equal 0, cli.call(["--help"])
     assert_match(/trusted Ruby/, @out.string)
     assert_includes @out.string, "merge-coverage"
+    assert_includes @out.string, "--coverage-index"
     [["run"], ["select"], ["invalid"], ["check", "extra"], ["run", "--base", @base, "--suite", "bad"],
       ["check", "--suite", "unit"], ["check", "--output", "x"], ["run", "--base", @base, "--selection", "x"]].each do |args|
       refute_equal 0, cli.call(args), args.inspect
@@ -252,6 +253,59 @@ class CLITest < Minitest::Test
       refute_equal 0, cli.call(["merge-coverage", "--commit", sha, "--output", "rejected.json", *flag_args, "cov1.json"]), flag_args.inspect
       refute File.exist?(File.join(@root, "rejected.json"))
     end
+  end
+
+  def test_select_and_run_with_coverage_index_and_invalid_index_fallback
+    write(".gitignore", "coverage-index.json\nmissing-index.json\n")
+    write("app/covered.rb", "module Covered; end\n")
+    write("test/covered_test.rb", "class CoveredTest; end\n")
+    base = commit
+    write("app/covered.rb", "module Covered; V = 1; end\n")
+    head = commit
+
+    index_path = File.join(@root, "coverage-index.json")
+    File.write(index_path, JSON.generate(
+      "version" => 1,
+      "commit" => base,
+      "sources" => { "app/covered.rb" => ["test/covered_test.rb"] }
+    ))
+
+    @out.truncate(0); @out.rewind
+    assert_equal 0, cli.call(["select", "--base", base, "--head", head, "--coverage-index", "coverage-index.json"])
+    selected = JSON.parse(@out.string)
+    assert_equal "selected", selected["mode"]
+    assert_equal base, selected["coverage_index_commit"]
+    assert_equal ["test/covered_test.rb"], selected["unit_files"]
+    assert_equal [], selected["system_files"]
+
+    assert_equal 0, cli.call(["run", "--base", base, "--coverage-index", "coverage-index.json"])
+    assert_equal [["test/covered_test.rb"]], calls
+
+    File.delete(File.join(@root, "calls.jsonl"))
+    @out.truncate(0); @out.rewind
+    assert_equal 0, cli.call(["select", "--base", base, "--coverage-index", "missing-index.json"])
+    fallback = JSON.parse(@out.string)
+    assert_equal "full", fallback["mode"]
+    assert_includes fallback["reasons"], "coverage_index_invalid"
+    assert_nil fallback["coverage_index_commit"]
+
+    assert_equal 0, cli.call(["run", "--base", base, "--coverage-index", "missing-index.json"])
+    assert_equal [[@unit, "test/covered_test.rb", "test/unowned_test.rb"].sort, [@system]], calls
+  end
+
+  def test_coverage_cli_option_validation
+    write("cov.json", JSON.generate("version" => 1, "commit" => "a" * 40, "pid" => 1, "ruby" => RUBY_VERSION, "tests" => {}))
+    refute_equal 0, cli.call(["check", "--coverage-index", "idx.json"])
+    refute_equal 0, cli.call(["merge-coverage", "--commit", "a" * 40, "--output", "out.json", "--coverage-index", "idx.json", "cov.json"])
+
+    ["", "   "].each do |blank|
+      %w[select run].each do |action|
+        @err.truncate(0); @err.rewind
+        refute_equal 0, cli.call([action, "--base", @base, "--coverage-index", blank]), [action, blank].inspect
+        assert_includes @err.string, "must not be blank"
+      end
+    end
+    refute File.exist?(File.join(@root, "calls.jsonl"))
   end
 
   private
