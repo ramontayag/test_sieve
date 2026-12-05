@@ -70,6 +70,24 @@ class CoverageIndexTest < Minitest::Test
     assert_equal({ "version" => 1, "commit" => COMMIT, "sources" => {} }, index.to_h)
   end
 
+  def test_merge_accepts_coverage_recording_instances_and_validates_their_commits
+    rec1 = TestSieve::CoverageRecording.new(commit: COMMIT, tests: { "test/a_test.rb" => ["app/a.rb"] })
+    rec2 = TestSieve::CoverageRecording.new(commit: COMMIT, tests: { "test/b_test.rb" => ["app/a.rb"] })
+
+    index = TestSieve::CoverageIndex.merge([rec1, rec2], commit: COMMIT)
+    assert_equal ["test/a_test.rb", "test/b_test.rb"], index.tests_for("app/a.rb")
+
+    local_rec = TestSieve::CoverageRecording.new(commit: nil, tests: { "test/a_test.rb" => ["app/a.rb"] })
+    assert_raises(TestSieve::CoverageIndex::Invalid) do
+      TestSieve::CoverageIndex.merge([local_rec], commit: COMMIT)
+    end
+
+    other_rec = TestSieve::CoverageRecording.new(commit: "b" * 40, tests: { "test/a_test.rb" => ["app/a.rb"] })
+    assert_raises(TestSieve::CoverageIndex::Invalid) do
+      TestSieve::CoverageIndex.merge([other_rec], commit: COMMIT)
+    end
+  end
+
   def test_initialize_validates_version_commit_and_sources
     assert_raises(TestSieve::CoverageIndex::Invalid) do
       TestSieve::CoverageIndex.new(version: 2, commit: COMMIT, sources: {})

@@ -16,6 +16,7 @@ end
 
 require_relative "test_sieve/policy"
 require_relative "test_sieve/coverage_index"
+require_relative "test_sieve/coverage_recording"
 require_relative "test_sieve/ownership_validator"
 require_relative "test_sieve/selector"
 require_relative "test_sieve/system_manifest"

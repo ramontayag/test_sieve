@@ -580,6 +580,34 @@ class CoverageCollectorTest < Minitest::Test
     assert_includes log, "TestSieve::Minitest::CoverageCollector"
   end
 
+  def test_allows_nil_commit_when_writing_recording
+    write("app/alpha.rb", "module Alpha; def self.call; 1; end; end\n")
+    write("test/alpha_test.rb", "class AlphaTest < Minitest::Test; def test_a; assert_equal 1, Alpha.call; end; end\n")
+
+    output_dir = File.join(@root, "coverage")
+    log, status = run_script(<<~RUBY)
+      gem "minitest", #{MINITEST_VERSION.inspect}
+      require "minitest/autorun"
+      require "test_sieve/minitest/coverage_collector"
+
+      TestSieve::Minitest::CoverageCollector.install!(
+        output: #{output_dir.inspect},
+        root: Dir.pwd,
+        commit: nil
+      )
+
+      require_relative "app/alpha"
+      require_relative "test/alpha_test"
+    RUBY
+    assert status.success?, log
+
+    files = coverage_files(output_dir)
+    assert_equal 1, files.size, files.inspect
+    payload = JSON.parse(File.read(files.first))
+    assert_nil payload.fetch("commit")
+    assert_equal ["app/alpha.rb"], payload.dig("tests", "test/alpha_test.rb")
+  end
+
   private
 
   def coverage_files(dir)
