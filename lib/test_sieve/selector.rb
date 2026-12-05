@@ -14,9 +14,12 @@ module TestSieve
       TestSieve.engine_digest
     end
 
-    def initialize(root:, base:, head:, comparison:, policy:)
+    def initialize(root:, base:, head:, comparison:, policy:, coverage_index: nil)
       @policy = policy
       @root, @base, @head, @comparison = root, base, head, comparison
+      @coverage_index_input = coverage_index
+      @coverage_index = nil
+      @coverage_selected = []
       @reasons = []
       @affected = []
     end
@@ -26,6 +29,7 @@ module TestSieve
       @head_files = files_at(@head_sha)
       @tests = @head_files.select { |path| @policy.test?(path) }.sort
       raise Unavailable, "tested commit contains no test files" if @tests.empty?
+      @coverage_index = load_coverage_index unless @coverage_index_input.nil?
       head_policy, head_digest = policy_at(@head_sha, @head_files, "head")
       base_policy, base_digest = load_base_policy
       changed = changed_paths
@@ -107,12 +111,44 @@ module TestSieve
         expand_consumers(policies)
       end
 
+      def load_coverage_index
+        case @coverage_index_input
+        when CoverageIndex
+          @coverage_index_input
+        when String, Pathname
+          path = @coverage_index_input.to_s
+          raise CoverageIndex::Invalid, "coverage index path must be a nonempty string" if path.strip.empty?
+
+          CoverageIndex.load(File.expand_path(path, @root))
+        else
+          raise CoverageIndex::Invalid, "invalid coverage index"
+        end
+      rescue CoverageIndex::Invalid
+        @reasons << "coverage_index_invalid"
+        nil
+      end
+
       def inspect_path(path, policies)
         @reasons << "unsafe_path:#{path.inspect}" unless safe_path?(path)
         @reasons << "ownership_rules_changed" if ownership_rule?(path)
         owners = policies.flat_map { |policy| owners_for(path, policy) }.uniq
-        @reasons << "unknown_path:#{path}" if owners.empty?
         @affected.concat(owners)
+        if @coverage_index
+          inspect_with_coverage_index(path, owners)
+        else
+          @reasons << "unknown_path:#{path}" if owners.empty?
+        end
+      end
+
+      def inspect_with_coverage_index(path, owners)
+        if @policy.test?(path)
+          @coverage_selected << path if @tests.include?(path)
+          return
+        end
+
+        indexed = @coverage_index.tests_for(path) & @tests
+        @coverage_selected.concat(indexed)
+        @reasons << "unknown_path:#{path}" if indexed.empty? && owners.empty?
       end
 
       def ownership_rule?(path)
@@ -147,17 +183,20 @@ module TestSieve
       end
 
       def selected_tests(policy)
-        return [] unless policy
-
-        @affected.flat_map do |name|
-          policy["owners"].fetch(name, {}).fetch("tests", {}).values.flatten
-        end.uniq.sort & @tests
+        manual = if policy
+          @affected.flat_map do |name|
+            policy["owners"].fetch(name, {}).fetch("tests", {}).values.flatten
+          end
+        else
+          []
+        end
+        (manual + @coverage_selected).uniq.sort & @tests
       end
 
       def report(changed, selected, head_digest, base_digest)
         full = @reasons.any?
         system, unit = (full ? @tests : selected).partition { |path| @policy.system?(path) }
-        {
+        payload = {
           "mode" => full ? "full" : "selected", "reasons" => @reasons.uniq.sort,
           "comparison" => @comparison, "requested_base" => @base, "requested_head" => @head,
           "requested_base_sha" => @requested_base_sha, "base_sha" => @base_sha, "source_sha" => @head_sha,
@@ -167,6 +206,8 @@ module TestSieve
           "changed_paths" => changed, "affected_owners" => @affected.sort,
           "unit_files" => unit, "system_files" => system
         }
+        payload["coverage_index_commit"] = @coverage_index&.commit unless @coverage_index_input.nil?
+        payload
       end
   end
 end
