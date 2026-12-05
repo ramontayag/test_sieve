@@ -1,9 +1,8 @@
 # frozen_string_literal: true
 
-require "fileutils"
-require "json"
 require "minitest/test"
 require "securerandom"
+require_relative "../coverage_recording"
 
 module TestSieve
   module Minitest
@@ -268,21 +267,12 @@ module TestSieve
       end
 
       def write_output
-        FileUtils.mkdir_p(@output)
-        dest = destination_path
-        sorted_tests = @tests.keys.sort.each_with_object({}) do |test_file, out|
-          out[test_file] = @tests[test_file].keys.sort
-        end
-        payload = {
-          "version" => 1,
-          "commit" => @commit,
-          "pid" => Process.pid,
-          "ruby" => RUBY_VERSION,
-          "tests" => sorted_tests
-        }
-        temp = "#{dest}.tmp.#{Process.pid}.#{Thread.current.object_id}"
-        File.write(temp, JSON.generate(payload))
-        File.rename(temp, dest)
+        TestSieve::CoverageRecording.new(
+          commit: @commit,
+          pid: Process.pid,
+          ruby: RUBY_VERSION,
+          tests: @tests.transform_values(&:keys)
+        ).write(destination_path)
       end
 
       def disable!(reason)
