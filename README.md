@@ -436,6 +436,63 @@ omitted, and unowned files, attributes every result to a repository source file,
 and reports the results the comparison cannot explain. The report is evidence
 only. It does not approve selective execution.
 
+## Record and merge Ruby coverage
+
+You can record per-test-file Ruby line coverage from full test runs and merge
+the worker files into one canonical source-to-test index.
+
+### 1. Record file-level coverage
+
+Preload `test_sieve/minitest/coverage_preload` via `RUBYOPT` **before** Rails or
+application code loads. Ruby's `Coverage` only instruments files required
+*after* `Coverage.start`, so eager-loaded files loaded before `install!` would
+otherwise never appear in coverage:
+
+```sh
+RUBYOPT="-rtest_sieve/minitest/coverage_preload" \
+TEST_COVERAGE_OUTPUT=tmp/coverage \
+  bundle exec rails test
+```
+
+Install the collector in `test/test_helper.rb`:
+
+```ruby
+if (output = ENV["TEST_COVERAGE_OUTPUT"])
+  require "test_sieve/minitest/coverage_collector"
+  TestSieve::Minitest::CoverageCollector.install!(
+    output: output,
+    root: Dir.pwd,
+    commit: ENV["GITHUB_SHA"]
+  )
+end
+```
+
+`CoverageCollector` requires Ruby `Coverage` in `:lines` mode
+(`Coverage.start(lines: true, eval: true)`). If `Coverage` is already running
+without `:lines` mode, the collector warns and disables collection instead of
+emitting empty coverage lists.
+
+The `output` argument is always a directory path, created automatically even
+without a trailing `/`. Each process writes a collision-free
+`coverage-<pid>-<hex>.json` file inside that directory, so parallel workers,
+separate CI containers, and sequential `unit` and `system` runs into the same
+directory never clobber each other.
+
+Process-based parallelism (`PARALLEL_WORKERS` / `fork`) is supported. Threaded
+Minitest (`parallelize_me!`) is not supported; if concurrent test threads enter
+in the same process, the collector warns once and disables attribution.
+
+### 2. Merge worker and shard files
+
+Merge the per-process JSON files into one canonical index:
+
+```sh
+bundle exec test-sieve merge-coverage \
+  --commit "$GITHUB_SHA" \
+  --output coverage-index.json \
+  tmp/coverage/*.json
+```
+
 ## Contributing
 
 Bug reports and pull requests are welcome. For selection bugs, include a small
