@@ -201,11 +201,12 @@ class SelectorCoverageIndexTest < Minitest::Test
   end
 
   def test_requiring_selector_standalone_loads_coverage_index
-    output, status = Open3.capture2e(
-      { "RUBYOPT" => nil, "BUNDLE_GEMFILE" => nil },
-      RbConfig.ruby, "-I", File.expand_path("../lib", __dir__),
-      "-rtest_sieve/selector", "-e", "puts TestSieve::CoverageIndex.name"
-    )
+    output, status = Bundler.with_unbundled_env do
+      Open3.capture2e(
+        RbConfig.ruby, "-I", File.expand_path("../lib", __dir__),
+        "-rtest_sieve/selector", "-e", "puts TestSieve::CoverageIndex.name"
+      )
+    end
     assert status.success?, output
     assert_equal "TestSieve::CoverageIndex\n", output
   end
