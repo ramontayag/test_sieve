@@ -436,6 +436,67 @@ omitted, and unowned files, attributes every result to a repository source file,
 and reports the results the comparison cannot explain. The report is evidence
 only. It does not approve selective execution.
 
+## Select tests from Ruby coverage
+
+You can build a source-to-test index from full test runs and pass it to
+`select` or `run`.
+
+### 1. Record file-level coverage
+
+Load `test_sieve/minitest/coverage_preload` before Rails boots if you want to
+capture lines loaded during boot:
+
+```sh
+RUBYOPT="-rtest_sieve/minitest/coverage_preload" \
+TEST_COVERAGE_OUTPUT=tmp/coverage/ \
+  bundle exec rails test
+```
+
+Install the collector in `test/test_helper.rb`:
+
+```ruby
+if (output = ENV["TEST_COVERAGE_OUTPUT"])
+  require "test_sieve/minitest/coverage_collector"
+  TestSieve::Minitest::CoverageCollector.install!(
+    output: output,
+    root: Dir.pwd,
+    commit: ENV["GITHUB_SHA"]
+  )
+end
+```
+
+The collector tracks line-count increases at test-file boundaries for files
+under `source_prefixes` (`%w[app/ lib/]` by default). When `output` is a
+directory (or ends with `/`), each process writes `coverage-<pid>.json` inside
+it. When `output` is a file path, the main process writes `<output>` and forked
+parallel workers write `<output>.<pid>.json`.
+
+### 2. Merge worker and shard files
+
+Merge the per-process JSON files into one canonical index:
+
+```sh
+bundle exec test-sieve merge-coverage \
+  --commit "$GITHUB_SHA" \
+  --output coverage-index.json \
+  tmp/coverage/*.json
+```
+
+### 3. Select and run with the coverage index
+
+Pass `--coverage-index` to `select` or `run`:
+
+```sh
+bundle exec test-sieve select --base "$base" --coverage-index coverage-index.json
+bundle exec test-sieve run --base "$base" --coverage-index coverage-index.json
+```
+
+Added or edited test files run directly. Changed non-test files run the union
+of tests in the coverage index and manual owners in `test_ownership.yml`,
+filtered to test files present at `head`. Broad-change rules, ownership rule
+changes, unsafe paths, empty diffs, unknown non-test paths, and missing or
+invalid coverage indexes fall back to `mode: "full"`.
+
 ## Contributing
 
 Bug reports and pull requests are welcome. For selection bugs, include a small
