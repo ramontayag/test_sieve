@@ -204,6 +204,7 @@ class CLITest < Minitest::Test
   def test_help_and_option_errors
     assert_equal 0, cli.call(["--help"])
     assert_match(/trusted Ruby/, @out.string)
+    assert_includes @out.string, "merge-coverage"
     [["run"], ["select"], ["invalid"], ["check", "extra"], ["run", "--base", @base, "--suite", "bad"],
       ["check", "--suite", "unit"], ["check", "--output", "x"], ["run", "--base", @base, "--selection", "x"]].each do |args|
       refute_equal 0, cli.call(args), args.inspect
@@ -220,6 +221,37 @@ class CLITest < Minitest::Test
       File.expand_path("../exe/test-sieve", __dir__), "check", "--root", @root)
     assert status.success?, error
     assert_match(/3 test files/, output)
+  end
+
+  def test_merge_coverage_subcommand_writes_canonical_index_and_handles_errors
+    sha = "a" * 40
+    write("cov1.json", JSON.generate("version" => 1, "commit" => sha, "pid" => 1, "ruby" => RUBY_VERSION,
+      "tests" => { @unit => ["app/other.rb"] }))
+    write("cov2.json", JSON.generate("version" => 1, "commit" => sha, "pid" => 2, "ruby" => RUBY_VERSION,
+      "tests" => { @system => ["app/other.rb"] }))
+
+    assert_equal 0, cli.call(["merge-coverage", "--commit", sha, "--output", "merged.json", "cov1.json", "cov2.json"])
+    merged = JSON.parse(File.read(File.join(@root, "merged.json")))
+    assert_equal({ "version" => 1, "commit" => sha, "sources" => { "app/other.rb" => [@system, @unit].sort } }, merged)
+
+    refute_equal 0, cli.call(["merge-coverage", "--commit", sha, "--output", "merged.json"])
+    refute_equal 0, cli.call(["merge-coverage", "--output", "merged.json", "cov1.json"])
+    refute_equal 0, cli.call(["merge-coverage", "--commit", sha, "cov1.json"])
+    refute_equal 0, cli.call(["merge-coverage", "--commit", sha, "--output", "", "cov1.json"])
+    refute_equal 0, cli.call(["merge-coverage", "--commit", "b" * 40, "--output", "merged.json", "cov1.json"])
+    refute_equal 0, cli.call(["select", "--base", @base, "--commit", sha])
+
+    [
+      ["--base", @base],
+      ["--config", "config/test_sieve.rb"],
+      ["--manifest", "test_ownership.yml"],
+      ["--suite", "unit"],
+      ["--json"]
+    ].each do |flag_args|
+      @err.truncate(0); @err.rewind
+      refute_equal 0, cli.call(["merge-coverage", "--commit", sha, "--output", "rejected.json", *flag_args, "cov1.json"]), flag_args.inspect
+      refute File.exist?(File.join(@root, "rejected.json"))
+    end
   end
 
   private
